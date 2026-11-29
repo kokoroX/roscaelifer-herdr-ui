@@ -278,7 +278,7 @@ export class InspectorController {
     this.hcError = null;
   }
 
-  render({ item, detail, beadDetail, detailLoading, detailError, actions, ctx, onOpenDialog, onClose, onRefreshDetail }, cx) {
+  render({ item, detail, beadDetail, detailLoading, detailError, actions, ctx, queue = null, activeTab = "beads", onOpenDialog, onClose, onRefreshDetail, onSelectItem = null, onOpenEpic = null }, cx) {
     const t = theme();
     if (!item) {
       return v_flex()
@@ -357,10 +357,59 @@ export class InspectorController {
     const statusText = item.taskStatus || item.bdStatus || item.status || "open";
     const statusCol = statusColor(item.agentStatus || statusText, t);
 
+    const isEpic = item.issueType === "epic" || beadDetail?.issue_type === "epic";
+    const queueEpics = Array.isArray(queue?.epics) ? queue.epics : [];
+    const selfEpic = isEpic
+      ? queueEpics.find((e) => e.id === item.id || (item.beadId && e.rawId === item.beadId && (!item.projectId || e.projectId === item.projectId))) || null
+      : null;
+    const epicChildren = isEpic ? (selfEpic?.children || item.children || []) : [];
+    const epicTotal = epicChildren.length;
+    const epicDone = epicChildren.filter((c) => c.bdStatus === "closed" || c.column === "closed" || c.column === "review").length;
+    const epicPct = epicTotal > 0 ? Math.round((epicDone / epicTotal) * 100) : (item.bdStatus === "closed" ? 100 : 0);
+
+    const parentEpic = !isEpic
+      ? (item.epicId ? queueEpics.find((e) => e.id === item.epicId) : null) ||
+        (item.parent
+          ? queueEpics.find(
+              (e) =>
+                (e.id === item.parent || e.rawId === item.parent) &&
+                (!item.projectId || !e.projectId || e.projectId === item.projectId),
+            )
+          : null) ||
+        null
+      : null;
+    const parentBeadId = beadDetail?.parent || item.parent || null;
+    const parentItem = !isEpic && parentBeadId
+      ? queue?.itemsById?.get(item.projectId ? `${item.projectId}::${parentBeadId}` : parentBeadId) ||
+        queue?.itemsById?.get(parentBeadId) ||
+        null
+      : null;
+
     // Quick contextual actions
     const actionButtons = [];
+    if (isEpic && onOpenEpic) {
+      actionButtons.push(
+        actionBtn(
+          t,
+          "insp-act-open-deps",
+          "Epics & Deps ↗",
+          (_e, clickCx) => onOpenEpic(item.id, clickCx, { switchToDeps: true }),
+          { primary: activeTab !== "deps" },
+        ),
+      );
+    }
+    if (!isEpic && parentEpic && onOpenEpic) {
+      actionButtons.push(
+        actionBtn(
+          t,
+          "insp-act-view-epic",
+          `Epic: ${parentEpic.rawId || parentEpic.id} ↗`,
+          (_e, clickCx) => onOpenEpic(parentEpic.id, clickCx, { switchToDeps: true }),
+        ),
+      );
+    }
     if (actions) {
-      if (item.beadId && !item.isOptedIn && item.bdStatus !== "closed" && !item.taskId) {
+      if (!isEpic && item.beadId && !item.isOptedIn && item.bdStatus !== "closed" && !item.taskId) {
         actionButtons.push(
           actionBtn(t, "insp-act-enqueue", "Enqueue", () => onOpenDialog?.("enqueue", { item }), { disabled: busy, icon: "play" }),
           actionBtn(t, "insp-act-dispatch", "Dispatch Now", (_e, cx) => item.formula
@@ -376,7 +425,7 @@ export class InspectorController {
             : onOpenDialog?.("enqueue", { item }), { primary: true, disabled: busy || item.isBlocked, icon: "play" }),
         );
       }
-      if (item.beadId && item.isOptedIn && item.bdStatus !== "closed" && !item.taskId) {
+      if (!isEpic && item.beadId && item.isOptedIn && item.bdStatus !== "closed" && !item.taskId) {
         actionButtons.push(
           actionBtn(t, "insp-act-dispatch-opt", "Dispatch", (_e, cx) => actions.dispatchBead(item.beadId, {
             formula: item.formula || undefined,
@@ -529,6 +578,7 @@ export class InspectorController {
                     ),
                   )
                   .when(Boolean(prioLabel), (el) => el.child(badge(t, prioLabel, item.priority <= 1 ? t.ansi1 : t.muted)))
+                  .when(isEpic, (el) => el.child(badge(t, "epic", t.accent)))
                   .when(Boolean(item.ephemeral || beadDetail?.ephemeral), (el) => el.child(badge(t, "ephemeral", t.ansi3 || t.accent)))
                   .child(badge(t, statusText, statusCol))
                   .when(Boolean(item.agentStatus), (el) => el.child(badge(t, `agent:${item.agentStatus}`, statusColor(item.agentStatus, t))))
@@ -599,6 +649,127 @@ export class InspectorController {
               .overflow_y_scroll()
               .p(14)
               .gap(14)
+              // Parent Epic / Parent Bead jump row
+              .when(Boolean(parentEpic || parentItem), (el) => {
+                const peDone = parentEpic
+                  ? (parentEpic.children || []).filter((c) => c.bdStatus === "closed" || c.column === "closed" || c.column === "review").length
+                  : 0;
+                const peTotal = parentEpic ? (parentEpic.children || []).length : 0;
+                return el.child(
+                  v_flex()
+                    .gap(6)
+                    .when(Boolean(parentEpic), (col) =>
+                      col.child(
+                        h_flex()
+                          .id(`insp-parent-epic-${item.id}`)
+                          .px(10)
+                          .py(8)
+                          .gap(8)
+                          .items_center()
+                          .justify_between()
+                          .rounded(8)
+                          .bg(alpha(t.accent, "12"))
+                          .border_1()
+                          .border_color(alpha(t.accent, "44"))
+                          .cursor_pointer()
+                          .hover((s) => s.bg(alpha(t.accent, "20")))
+                          .on_click((_e, clickCx) => onOpenEpic?.(parentEpic.id, clickCx, { switchToDeps: true }))
+                          .child(
+                            h_flex()
+                              .flex_1()
+                              .min_w(0)
+                              .gap(8)
+                              .items_center()
+                              .child(badge(t, "EPIC", t.accent))
+                              .child(
+                                div()
+                                  .font_family(monoFont)
+                                  .text_size(11.5)
+                                  .font_medium()
+                                  .text_color(t.accent)
+                                  .child(parentEpic.rawId || parentEpic.id),
+                              )
+                              .child(
+                                div()
+                                  .flex_1()
+                                  .min_w(0)
+                                  .truncate()
+                                  .text_size(12)
+                                  .text_color(t.foreground)
+                                  .child(parentEpic.title || parentEpic.rawId || parentEpic.id),
+                              ),
+                          )
+                          .child(
+                            h_flex()
+                              .flex_none()
+                              .gap(6)
+                              .items_center()
+                              .child(
+                                div()
+                                  .font_family(monoFont)
+                                  .text_size(11)
+                                  .text_color(t.muted)
+                                  .child(`${peDone}/${peTotal}`),
+                              )
+                              .child(
+                                div()
+                                  .id(`insp-parent-epic-inspect-${item.id}`)
+                                  .px(6)
+                                  .py(2)
+                                  .rounded(4)
+                                  .bg(t.raised)
+                                  .border_1()
+                                  .border_color(t.border)
+                                  .text_size(10.5)
+                                  .text_color(t.foreground)
+                                  .cursor_pointer()
+                                  .hover((s) => s.bg(t.hover))
+                                  .on_mouse_down("left", (_e, clickCx) => clickCx.stop_propagation())
+                                  .on_click((_e, clickCx) => {
+                                    clickCx.stop_propagation();
+                                    onOpenEpic?.(parentEpic.id, clickCx, { switchToDeps: false });
+                                  })
+                                  .child("Inspect"),
+                              ),
+                          ),
+                      ),
+                    )
+                    .when(Boolean(parentItem && (!parentEpic || parentItem.id !== parentEpic.id)), (col) =>
+                      col.child(
+                        h_flex()
+                          .id(`insp-parent-item-${item.id}`)
+                          .px(10)
+                          .py(7)
+                          .gap(8)
+                          .items_center()
+                          .rounded(8)
+                          .bg(t.background)
+                          .border_1()
+                          .border_color(t.border)
+                          .cursor_pointer()
+                          .hover((s) => s.bg(t.hover))
+                          .on_click((_e, clickCx) => onSelectItem?.(parentItem, clickCx))
+                          .child(badge(t, "PARENT", t.muted))
+                          .child(
+                            div()
+                              .font_family(monoFont)
+                              .text_size(11.5)
+                              .text_color(t.accent)
+                              .child(parentItem.rawId || parentItem.beadId || parentItem.id),
+                          )
+                          .child(
+                            div()
+                              .flex_1()
+                              .min_w(0)
+                              .truncate()
+                              .text_size(12)
+                              .text_color(t.foreground)
+                              .child(parentItem.title || parentItem.id),
+                          ),
+                      ),
+                    ),
+                );
+              })
               // Metadata grid
               .when(metaRows.length > 0, (el) =>
                 el.child(
@@ -625,6 +796,87 @@ export class InspectorController {
                               .child(selectableText(`insp-meta-${item.id}-${String(k).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`, String(v))),
                           ),
                       ),
+                    ),
+                ),
+              )
+              // Epic Children & Progress section
+              .when(isEpic, (el) =>
+                el.child(
+                  v_flex()
+                    .gap(6)
+                    .child(sectionHeader(t, `Children (${epicDone}/${epicTotal} · ${epicPct}%)`))
+                    .child(
+                      v_flex()
+                        .p(10)
+                        .gap(8)
+                        .rounded(8)
+                        .bg(t.background)
+                        .border_1()
+                        .border_color(t.border)
+                        .child(
+                          div()
+                            .w_full()
+                            .h(6)
+                            .rounded(3)
+                            .bg(t.border)
+                            .overflow_hidden()
+                            .child(
+                              div()
+                                .h_full()
+                                .rounded(3)
+                                .bg(epicPct === 100 ? t.done : t.accent)
+                                .w(`${Math.max(0, Math.min(100, epicPct))}%`),
+                            ),
+                        )
+                        .when(epicChildren.length === 0, (box) =>
+                          box.child(div().text_size(11.5).text_color(t.dim).child("No subtasks linked to this epic yet.")),
+                        )
+                        .when(epicChildren.length > 0, (box) =>
+                          box.child(
+                            v_flex()
+                              .gap(4)
+                              .children(
+                                epicChildren.map((ch) => {
+                                  const chStatus = ch.taskStatus || ch.bdStatus || ch.status || "open";
+                                  const chColor = statusColor(ch.agentStatus || chStatus, t);
+                                  return h_flex()
+                                    .id(`insp-epic-child-${ch.id}`)
+                                    .px(8)
+                                    .py(6)
+                                    .gap(8)
+                                    .items_center()
+                                    .rounded(6)
+                                    .bg(t.surface)
+                                    .border_1()
+                                    .border_color(t.border)
+                                    .cursor_pointer()
+                                    .hover((s) => s.bg(t.hover))
+                                    .on_click((_e, clickCx) => onSelectItem?.(ch, clickCx))
+                                    .when(ch.priority !== null && ch.priority !== undefined, (row) =>
+                                      row.child(badge(t, `P${ch.priority}`, ch.priority <= 1 ? t.ansi1 : t.muted)),
+                                    )
+                                    .child(
+                                      div()
+                                        .flex_none()
+                                        .font_family(monoFont)
+                                        .text_size(11)
+                                        .text_color(t.accent)
+                                        .child(ch.rawId || ch.beadId || ch.id),
+                                    )
+                                    .child(
+                                      div()
+                                        .flex_1()
+                                        .min_w(0)
+                                        .truncate()
+                                        .text_size(12)
+                                        .text_color(t.foreground)
+                                        .child(ch.title || ch.id),
+                                    )
+                                    .child(badge(t, chStatus, chColor));
+                                }),
+                              ),
+                          ),
+                        ),
                     ),
                 ),
               )

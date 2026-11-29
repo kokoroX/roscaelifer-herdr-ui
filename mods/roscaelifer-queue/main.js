@@ -52,7 +52,7 @@ import {
 import { createActions } from "./actions.js";
 import { BoardController } from "./board.js";
 import { InspectorController } from "./inspector.js";
-import { DepsController } from "./deps.js";
+import { DepsController, getEpicStats, isEpicDone } from "./deps.js";
 import { DialogHandler } from "./dialogs.js";
 
 const TABS = [
@@ -1260,6 +1260,39 @@ export default class RoscaeliferQueue extends View {
     }
   }
 
+  openEpic(epicOrId, cx, { switchToDeps = true } = {}) {
+    const targetId =
+      typeof epicOrId === "string"
+        ? epicOrId
+        : epicOrId?.id || epicOrId?.beadId || null;
+    if (!targetId) return;
+    const queue =
+      this.queue ||
+      (this.panelMode === PANEL_MODE_MULTI
+        ? this.getAggregatedQueue()
+        : this.getNormalizedQueue(this.snapshot));
+    const epics = Array.isArray(queue?.epics) ? queue.epics : [];
+    const epic =
+      epics.find((e) => e.id === targetId || e.rawId === targetId) || null;
+    const epicId = epic?.id || targetId;
+    const epicItem = queue?.itemsById?.get(epicId) || epic || null;
+
+    if (switchToDeps && epic) {
+      if (this.deps) {
+        if (isEpicDone(epic)) this.deps.showDoneEpics = true;
+        if (getEpicStats(epic).total === 0) this.deps.showEmptyEpics = true;
+        this.deps.selectedEpicId = epic.id;
+        this.deps.chainFocusId = null;
+      }
+      this.setTab("deps", cx);
+    }
+    if (epicItem) {
+      this.selectItem(epicItem, cx);
+    } else {
+      cx?.notify?.();
+    }
+  }
+
   dialogTargetCtx(dialogType, extra = {}) {
     if (extra?.ctx) return extra.ctx;
     const itemCtx = extra?.item?.projectCtx || null;
@@ -1841,6 +1874,7 @@ export default class RoscaeliferQueue extends View {
                       queue,
                       selectedId: this.selectedId,
                       onSelectItem: (item, clickCx) => this.selectItem(item, clickCx),
+                      onOpenEpic: (epicId, clickCx, opts) => this.openEpic(epicId, clickCx, opts),
                       actions: this.actions,
                       onOpenDialog: (type, extra) => this.openDialog(type, extra),
                       showEphemeral: this.showEphemeral,
@@ -1869,6 +1903,7 @@ export default class RoscaeliferQueue extends View {
                       queue,
                       selectedId: this.selectedId,
                       onSelectItem: (item, clickCx) => this.selectItem(item, clickCx),
+                      onOpenEpic: (epicId, clickCx, opts) => this.openEpic(epicId, clickCx, opts),
                       actions: this.actions,
                       onOpenDialog: (type, extra) => this.openDialog(type, extra),
                       showEphemeral: this.showEphemeral,
@@ -1933,8 +1968,12 @@ export default class RoscaeliferQueue extends View {
                       detailError: this.detailItemId === selectedItem.id ? this.detailError : null,
                       actions: this.actions,
                       ctx: selectedItem?.projectCtx || this.ctx,
+                      queue,
+                      activeTab: this.tab,
                       onOpenDialog: (type, extra) => this.openDialog(type, extra),
                       onClose: (clickCx) => this.selectItem(null, clickCx),
+                      onSelectItem: (item, clickCx) => this.selectItem(item, clickCx),
+                      onOpenEpic: (epicId, clickCx, opts) => this.openEpic(epicId, clickCx, opts),
                       showEphemeral: this.showEphemeral,
                       onRefreshDetail: (clickCx) => {
                         if (selectedItem?.taskId || selectedItem?.beadId) {

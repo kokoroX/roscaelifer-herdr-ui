@@ -898,7 +898,7 @@ export class BoardController {
     return h_flex().pt(2).gap(6).flex_wrap().children(btns);
   }
 
-  renderCard(item, { selectedId, onSelectItem, actions, onOpenDialog }, t, { interactive = true } = {}) {
+  renderCard(item, { selectedId, onSelectItem, onOpenEpic, actions, onOpenDialog }, t, { interactive = true } = {}) {
     const selected = item.id === selectedId;
     const pStyle = priorityStyle(item.priority, t);
     const reason = actionReasonBadge(item.actionReason, t);
@@ -1003,6 +1003,36 @@ export class BoardController {
               ),
             ),
           )
+          .when(Boolean(item.epicId), (el) => {
+            const epicLabel = `epic:${item.epicRawId || item.epicId}`;
+            const epicTip = `Open epic: ${item.epicRawId || item.epicId}${item.epicTitle ? ` · ${item.epicTitle}` : ""}`;
+            if (!interactive) {
+              return el.child(chip(epicLabel, t.accent, t.accent + "1a", t.accent + "44"));
+            }
+            return el.child(
+              div()
+                .id(`card-epic-${item.id}`)
+                .px(6)
+                .py(2)
+                .rounded(5)
+                .bg(t.accent + "1a")
+                .border_1()
+                .border_color(t.accent + "44")
+                .text_size(10.5)
+                .font_medium()
+                .text_color(t.accent)
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .tooltip(epicTip)
+                .hover((s) => s.bg(t.accent + "2e"))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => {
+                  cx.stop_propagation();
+                  onOpenEpic?.(item.epicId, cx);
+                })
+                .child(epicLabel),
+            );
+          })
           .when(Boolean(item.formula), (el) =>
             el.child(chip(item.formula, t.foreground, t.raised, t.border)),
           )
@@ -1333,7 +1363,7 @@ export class BoardController {
       );
   }
 
-  renderActiveColumnBody(col, listItems, { selectedId, onSelectItem, actions, onOpenDialog }, t) {
+  renderActiveColumnBody(col, listItems, { selectedId, onSelectItem, onOpenEpic, actions, onOpenDialog }, t) {
     return div()
       .relative()
       .flex_1()
@@ -1361,7 +1391,7 @@ export class BoardController {
           )
           .children(
             listItems.map((item) =>
-              this.renderCard(item, { selectedId, onSelectItem, actions, onOpenDialog }, t),
+              this.renderCard(item, { selectedId, onSelectItem, onOpenEpic, actions, onOpenDialog }, t),
             ),
           ),
       )
@@ -1515,7 +1545,7 @@ export class BoardController {
     return { omitted, truncated: truncated || omitted > 0 };
   }
 
-  render({ queue, selectedId, onSelectItem, actions, onOpenDialog, showEphemeral = true, onToggleShowEphemeral, showDeferred = true, onToggleShowDeferred, projects = [], projectFilter = "all", onSelectProjectFilter, countClosedStats = true, onToggleCountClosedStats, loadAllClosed = false, onToggleLoadAllClosed = null }, cx) {
+  render({ queue, selectedId, onSelectItem, onOpenEpic = null, actions, onOpenDialog, showEphemeral = true, onToggleShowEphemeral, showDeferred = true, onToggleShowDeferred, projects = [], projectFilter = "all", onSelectProjectFilter, countClosedStats = true, onToggleCountClosedStats, loadAllClosed = false, onToggleLoadAllClosed = null }, cx) {
     void cx;
     const t = theme();
     const { columns: cols, visibleAll, itemsByKeyByCol } = this.getFilteredColumns(queue, {
@@ -1643,7 +1673,7 @@ export class BoardController {
             : this.renderActiveColumnBody(
                 col,
                 listItems,
-                { selectedId, onSelectItem, actions, onOpenDialog },
+                { selectedId, onSelectItem, onOpenEpic, actions, onOpenDialog },
                 t,
               ),
         );

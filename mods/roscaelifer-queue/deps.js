@@ -209,7 +209,7 @@ function collectChain(rootId, blockersOf, unlocksOf) {
  * and the rendered rows read from here so the two never disagree.
  * Returns { total, done, pct }.
  */
-function getEpicStats(ep) {
+export function getEpicStats(ep) {
   const total = ep?.counts?.total ?? ep?.children?.length ?? ep?.total ?? 0;
   const done =
     ep?.counts !== undefined ? (ep.counts.closed ?? 0) + (ep.counts.review ?? 0) : (ep?.done ?? 0);
@@ -224,7 +224,7 @@ function getEpicStats(ep) {
   return { total, done, pct };
 }
 
-function isEpicDone(ep) {
+export function isEpicDone(ep) {
   if (ep?.status === "closed") return true;
   const { total, done } = getEpicStats(ep);
   return total > 0 && done >= total;
@@ -411,6 +411,7 @@ export class DepsController {
       if (this.selectedEpicId) {
         const key = it.beadId || it.id;
         const inEpic =
+          it.epicId === this.selectedEpicId ||
           it.parent === this.selectedEpicId ||
           (epicChildIds && epicChildIds.has(key)) ||
           (key && key.startsWith(`${this.selectedEpicId}.`));
@@ -477,7 +478,7 @@ export class DepsController {
           .flex_1()
           .min_h(0)
           .gap(8)
-          .child(this.renderEpicSidebar(t, { epics, items, monoFont, stats: sidebarStats, projects, projectFilter }))
+          .child(this.renderEpicSidebar(t, { queue, epics, items, monoFont, stats: sidebarStats, projects, projectFilter, selectedId, onSelectItem }))
           .child(this.renderWaveGraph(t, { queue, epics, items, onSelectItem, selectedId, monoFont, showEphemeral, onToggleShowEphemeral, showDeferred, onToggleShowDeferred, projects, projectFilter })),
       )
       .when(mirrors.length > 0, (el) =>
@@ -508,7 +509,7 @@ export class DepsController {
     }
   }
 
-  renderEpicCard(t, ep, monoFont) {
+  renderEpicCard(t, ep, monoFont, { queue = null, selectedId = null, onSelectItem = null } = {}) {
     const id = ep.id || ep.beadId;
     const active = this.selectedEpicId === id;
     const { total, done, pct } = getEpicStats(ep);
@@ -523,8 +524,19 @@ export class DepsController {
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => {
-        this.selectedEpicId = active ? null : id;
-        this.chainFocusId = null;
+        const epicItem = queue?.itemsById?.get(id) || ep;
+        if (!active) {
+          this.selectedEpicId = id;
+          this.chainFocusId = null;
+          onSelectItem?.(epicItem, cx);
+        } else if (selectedId !== id) {
+          this.selectedEpicId = id;
+          onSelectItem?.(epicItem, cx);
+        } else {
+          this.selectedEpicId = null;
+          this.chainFocusId = null;
+          onSelectItem?.(null, cx);
+        }
         cx.notify();
       })
       .child(
@@ -540,9 +552,10 @@ export class DepsController {
   }
 
   /** In multi-project mode epics are grouped per project so DAGs never mix. */
-  renderEpicGroups(t, { visibleEpics, projects, monoFont }) {
+  renderEpicGroups(t, { visibleEpics, projects, monoFont, queue = null, selectedId = null, onSelectItem = null }) {
     const multi = Array.isArray(projects) && projects.length > 1;
-    if (!multi) return visibleEpics.map((ep) => this.renderEpicCard(t, ep, monoFont));
+    const cardOpts = { queue, selectedId, onSelectItem };
+    if (!multi) return visibleEpics.map((ep) => this.renderEpicCard(t, ep, monoFont, cardOpts));
     const groups = new Map(projects.map((project) => [project.id, { project, epics: [] }]));
     for (const ep of visibleEpics) {
       const key = ep.projectId || projects[0]?.id;
@@ -560,12 +573,12 @@ export class DepsController {
           .child(div().size(7).rounded(4).bg(project?.color || t.accent))
           .child(div().text_size(10.5).font_semibold().text_color(project?.color || t.muted).child(project?.name || "Other")),
       );
-      for (const ep of epics) out.push(this.renderEpicCard(t, ep, monoFont));
+      for (const ep of epics) out.push(this.renderEpicCard(t, ep, monoFont, cardOpts));
     }
     return out;
   }
 
-  renderEpicSidebar(t, { epics, items, monoFont, stats = null, projects = [], projectFilter = "all" }) {
+  renderEpicSidebar(t, { queue = null, epics, items, monoFont, stats = null, projects = [], projectFilter = "all", selectedId = null, onSelectItem = null }) {
     void projectFilter;
     const cachedStats = stats || this.getSidebarStats(null, epics, items);
     const { nonEpicCount, closedCount, visibleEpics } = cachedStats;
@@ -679,7 +692,7 @@ export class DepsController {
                   )
                   .child(this.renderProgressBar(t, "all", nonEpicCount > 0 ? Math.round((closedCount / nonEpicCount) * 100) : 0)),
               )
-              .children(this.renderEpicGroups(t, { visibleEpics, projects, monoFont }))
+              .children(this.renderEpicGroups(t, { visibleEpics, projects, monoFont, queue, selectedId, onSelectItem }))
               .when(visibleEpics.length === 0 && epics.length > 0, (el) =>
                 el.child(
                   div()
@@ -741,6 +754,7 @@ export class DepsController {
       if (selectedEpic) {
         const key = it.id || it.beadId;
         const inEpic =
+          it.epicId === selectedEpic.id ||
           it.parent === selectedEpic.rawId ||
           it.parent === selectedEpic.id ||
           (epicChildIds && epicChildIds.has(key)) ||
@@ -1039,7 +1053,27 @@ export class DepsController {
                       : "Dependency Waves · All Projects",
                   ),
               )
-              .child(div().text_size(11).text_color(t.dim).child(`${totalNodes} nodes · ${totalWaves} waves · ${groups.length} projects`)),
+              .child(div().text_size(11).text_color(t.dim).child(`${totalNodes} nodes · ${totalWaves} waves · ${groups.length} projects`))
+              .when(Boolean(selectedEpic), (el) =>
+                el.child(
+                  div()
+                    .id("deps-grouped-epic-detail")
+                    .px(7)
+                    .py(2)
+                    .rounded(4)
+                    .bg(alpha(t.accent, "1f"))
+                    .text_size(10.5)
+                    .font_medium()
+                    .text_color(t.accent)
+                    .cursor_pointer()
+                    .hover((s) => s.bg(alpha(t.accent, "33")))
+                    .on_click((_e, clickCx) => {
+                      const epicItem = queue?.itemsById?.get(selectedEpic.id) || selectedEpic;
+                      onSelectItem?.(epicItem, clickCx);
+                    })
+                    .child("Epic Detail"),
+                ),
+              ),
           )
           .child(this.renderWaveToggles(t, { showEphemeral, onToggleShowEphemeral, showDeferred, onToggleShowDeferred })),
       )
@@ -1211,6 +1245,26 @@ export class DepsController {
                   .child(selectedEpic ? `Dependency Waves · ${selectedEpic.title || selectedEpic.id}` : "Dependency Waves · All Issues"),
               )
               .child(div().text_size(11).text_color(t.dim).child(`${scopedItems.length} nodes · ${waves.length} waves`))
+              .when(Boolean(selectedEpic), (el) =>
+                el.child(
+                  div()
+                    .id("deps-epic-detail")
+                    .px(7)
+                    .py(2)
+                    .rounded(4)
+                    .bg(alpha(t.accent, "1f"))
+                    .text_size(10.5)
+                    .font_medium()
+                    .text_color(t.accent)
+                    .cursor_pointer()
+                    .hover((s) => s.bg(alpha(t.accent, "33")))
+                    .on_click((_e, clickCx) => {
+                      const epicItem = queue?.itemsById?.get(selectedEpic.id) || selectedEpic;
+                      onSelectItem?.(epicItem, clickCx);
+                    })
+                    .child("Epic Detail"),
+                ),
+              )
               .when(Boolean(activeChainId), (el) =>
                 el.child(
                   h_flex()

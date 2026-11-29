@@ -2654,17 +2654,42 @@ export function normalizeSnapshotBase(snapshot) {
   for (const key of Object.keys(beadColumns)) beadColumns[key].sort(compareQueueItems);
 
   const epicIdSet = new Set(epicsRaw.map((epic) => epic.id));
+  const epicById = new Map(epicsRaw.map((epic) => [epic.id, epic]));
   const childrenByEpic = new Map();
   for (const item of items) {
     const matched = new Set();
-    if (item.parent && epicIdSet.has(item.parent)) matched.add(item.parent);
+    let primaryEpicId = null;
+    if (item.parent && epicIdSet.has(item.parent)) {
+      matched.add(item.parent);
+      primaryEpicId = item.parent;
+    }
     if (item.beadId) {
       const parts = String(item.beadId).split(".");
+      const prefixes = [];
       let prefix = parts[0];
       for (let i = 1; i < parts.length; i += 1) {
-        if (epicIdSet.has(prefix)) matched.add(prefix);
+        if (epicIdSet.has(prefix)) {
+          matched.add(prefix);
+          prefixes.push(prefix);
+        }
         prefix += `.${parts[i]}`;
       }
+      if (!primaryEpicId && prefixes.length > 0) {
+        primaryEpicId = prefixes[prefixes.length - 1];
+      }
+    }
+    if (primaryEpicId) {
+      const parentEpic = epicById.get(primaryEpicId);
+      item.epicId = primaryEpicId;
+      item.epicRawId = primaryEpicId;
+      item.epicTitle = parentEpic?.title || "";
+      if (item._searchText && !item._searchText.includes(primaryEpicId.toLowerCase())) {
+        item._searchText = `${item._searchText} ${primaryEpicId.toLowerCase()}`;
+      }
+    } else {
+      item.epicId = null;
+      item.epicRawId = null;
+      item.epicTitle = "";
     }
     for (const epicId of matched) {
       if (!childrenByEpic.has(epicId)) childrenByEpic.set(epicId, []);
@@ -2697,16 +2722,26 @@ export function normalizeSnapshotBase(snapshot) {
       itemsById.set(e.id, {
         id: e.id,
         beadId: e.id,
+        rawId: e.id,
         taskId: null,
         title: e.title,
+        body: e.description || "",
+        description: e.description || "",
+        acceptanceCriteria: e.acceptanceCriteria || "",
+        notes: e.issue?.notes || "",
+        closeReason: e.issue?.close_reason || "",
         priority: e.priority,
         issueType: "epic",
         status: e.status,
         bdStatus: e.status,
         column: e.status === "closed" ? "closed" : "ready",
         labels: e.labels,
+        parent: e.issue?.parent || null,
         blockedBy: [],
         blocks: blocksOut.get(e.id) || [],
+        children: e.children,
+        epicCounts: e.counts,
+        epicProgress: e.progress,
         issue: e.issue,
       });
     }
@@ -2847,6 +2882,10 @@ function applyLiveProjection(base, herdrLive = {}, sharedLookup = null, prevProj
         const nextChildren = ep.children.map((ch) => changedById.get(ch.id) || ch);
         nextChildren.sort(compareQueueItems);
         nextEpics[i] = { ...ep, children: nextChildren };
+        const existingEpicItem = nextItemsById.get(ep.id);
+        if (existingEpicItem) {
+          nextItemsById.set(ep.id, { ...existingEpicItem, children: nextChildren });
+        }
       }
     }
   }
@@ -3026,7 +3065,16 @@ export function buildMultiProjectBase(projectResults) {
       const item = queueItems[i];
       const rawId = item.id;
       const uid = `${result.projectId}::${rawId}`;
-      const merged = { ...item, ...base, id: uid, uid, rawId };
+      const merged = {
+        ...item,
+        ...base,
+        id: uid,
+        uid,
+        rawId,
+        epicId: item.epicId ? `${result.projectId}::${item.epicId}` : null,
+        epicRawId: item.epicRawId || item.epicId || null,
+        epicTitle: item.epicTitle || "",
+      };
       if (item._searchText && projectNameLower) {
         merged._searchText = `${item._searchText} ${projectNameLower}`;
       } else {
@@ -3060,14 +3108,23 @@ export function buildMultiProjectBase(projectResults) {
           beadId: rawEpicId,
           taskId: null,
           title: mergedEpic.title,
+          body: mergedEpic.description || "",
+          description: mergedEpic.description || "",
+          acceptanceCriteria: mergedEpic.acceptanceCriteria || "",
+          notes: mergedEpic.issue?.notes || "",
+          closeReason: mergedEpic.issue?.close_reason || "",
           priority: mergedEpic.priority,
           issueType: "epic",
           status: mergedEpic.status,
           bdStatus: mergedEpic.status,
           column: mergedEpic.status === "closed" ? "closed" : "ready",
           labels: mergedEpic.labels || [],
+          parent: mergedEpic.issue?.parent || null,
           blockedBy: [],
           blocks: [],
+          children: mergedEpic.children,
+          epicCounts: mergedEpic.counts,
+          epicProgress: mergedEpic.progress,
           issue: mergedEpic.issue,
         });
       }
