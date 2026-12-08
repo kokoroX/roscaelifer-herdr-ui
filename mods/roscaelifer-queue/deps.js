@@ -36,11 +36,12 @@ function statusColor(status, t) {
     case "conflict":
       return t.blocked;
     case "done":
-    case "closed":
     case "merged":
     case "succeeded":
     case "review":
       return t.done;
+    case "closed":
+      return t.dim || t.muted;
     case "failed":
     case "error":
     case "cancelled":
@@ -52,6 +53,7 @@ function statusColor(status, t) {
     case "queued":
       return t.accent;
     case "open":
+      return t.ansi2 || t.working;
     case "pending":
       return t.idle;
     default:

@@ -209,20 +209,21 @@ export function formatRunningLimitMeta(envs = [], { envFilter = "all", projectFi
   };
 }
 
-function chip(text, color, bg, borderColor = null) {
+function chip(text, color, bg, _borderColor = null) {
   return div()
-    .px(6)
+    .px(7)
     .py(1)
-    .rounded(5)
+    .rounded_full()
     .bg(bg)
-    .when(Boolean(borderColor), (el) => el.border_1().border_color(borderColor))
-    .text_size(10.5)
+    .text_size(10)
     .text_color(color)
     .whitespace_nowrap()
     .child(text);
 }
 
-function miniBtn(id, label, { bg, fg, border, busy = false, disabled = false, onClick }) {
+const alpha = (c, aa) => (typeof c === "string" && c.length === 7 ? c + aa : c);
+
+function miniBtn(id, label, { bg, fg, border, icon = null, busy = false, disabled = false, onClick }) {
   return Button.new(id)
     .h(22)
     .px(8)
@@ -231,6 +232,7 @@ function miniBtn(id, label, { bg, fg, border, busy = false, disabled = false, on
     .items_center()
     .gap(4)
     .bg(bg)
+    .shadow_2xs()
     .text_color(fg)
     .text_size(11)
     .font_medium()
@@ -246,6 +248,9 @@ function miniBtn(id, label, { bg, fg, border, busy = false, disabled = false, on
     })
     .when(busy, (el) =>
       el.child(svg("mods/roscaelifer-queue/icons/spinner.svg").size(10).flex_none().spin(900)),
+    )
+    .when(!busy && Boolean(icon), (el) =>
+      el.child(svg(`mods/roscaelifer-queue/icons/${icon}.svg`).size(10.5).flex_none().text_color(fg)),
     )
     .child(label);
 }
@@ -704,7 +709,8 @@ export class BoardController {
   }
 
   renderCardActions(item, { actions, onOpenDialog }, t) {
-    const btns = [];
+    const roscaeliferBtns = [];
+    const beadBtns = [];
     const beadArgs = (extra = {}) => ({
       env: item.env,
       formula: item.formula || undefined,
@@ -718,7 +724,7 @@ export class BoardController {
     const active = item.taskStatus === "active";
     const addSessionButtons = (prefix = "") => {
       if (!item.hcAddress) return;
-      btns.push(
+      roscaeliferBtns.push(
         miniBtn(`act-open-${prefix}${item.id}`, "Open Session", {
           bg: t.raised,
           fg: t.foreground,
@@ -735,21 +741,21 @@ export class BoardController {
     };
     const addGateButtons = ({ withSession = true } = {}) => {
       if (item.actionReason === "waiting_approval" && item.taskId && item.waitingStep) {
-        btns.push(miniBtn(`act-app-${item.id}`, "Approve", {
+        roscaeliferBtns.push(miniBtn(`act-app-${item.id}`, "Approve", {
           bg: t.solid, fg: t.solid_foreground,
           busy: actions.isBusy(`approve:${item.taskId}:${item.waitingStep.stepId}`),
           onClick: (_e, cx) => actions.approveGate(item.taskId, item.waitingStep.stepId, cx, item.projectCtx),
         }));
       }
       if ((item.actionReason === "failed" || item.actionReason === "cancelled") && item.taskId && item.waitingStep) {
-        btns.push(miniBtn(`act-retry-${item.id}`, "Retry", {
+        roscaeliferBtns.push(miniBtn(`act-retry-${item.id}`, "Retry", {
           bg: t.solid, fg: t.solid_foreground,
           busy: actions.isBusy(`retry:${item.taskId}:${item.waitingStep.stepId}`),
           onClick: (_e, cx) => actions.retryTask(item.taskId, item.waitingStep.stepId, cx, item.projectCtx),
         }));
       }
       if (item.hasFailedLabel && item.beadId) {
-        btns.push(miniBtn(`act-requeue-${item.id}`, "Re-queue", {
+        roscaeliferBtns.push(miniBtn(`act-requeue-${item.id}`, "Re-queue", {
           bg: t.raised, fg: t.foreground, border: t.border,
           busy: actions.isBusy(`enqueue:${item.beadId}`),
           onClick: (_e, cx) => actions.requeueBead(item.beadId, item.labels, cx, item.projectCtx),
@@ -762,7 +768,7 @@ export class BoardController {
       if (active) {
         addSessionButtons("bead-");
         if (item.taskId) {
-          btns.push(miniBtn(`act-cancel-bead-${item.id}`, "Cancel", {
+          roscaeliferBtns.push(miniBtn(`act-cancel-bead-${item.id}`, "Cancel", {
             bg: t.raised, fg: t.ansi1 || t.blocked, border: t.border,
             busy: actions.isBusy(`cancel:${item.taskId}`),
             onClick: (_e, cx) => actions.cancelTask(item.taskId, cx, item.projectCtx),
@@ -770,7 +776,7 @@ export class BoardController {
         }
       } else if (!item.isOptedIn) {
         if (!item.isBlocked) {
-          btns.push(miniBtn(`act-dispatch-${item.id}`, "Dispatch", {
+          roscaeliferBtns.push(miniBtn(`act-dispatch-${item.id}`, "Dispatch", {
             bg: t.solid, fg: t.solid_foreground,
             busy: actions.isBusy(`dispatch:${item.beadId}`),
             onClick: (_e, cx) => item.formula
@@ -778,7 +784,7 @@ export class BoardController {
               : onOpenDialog("enqueue", { item }),
           }));
         }
-        btns.push(miniBtn(`act-queue-${item.id}`, "Queue", {
+        roscaeliferBtns.push(miniBtn(`act-queue-${item.id}`, "Queue", {
           bg: t.raised, fg: t.foreground, border: t.border,
           busy: actions.isBusy(`enqueue:${item.beadId}`),
           onClick: (_e, cx) => item.formula
@@ -787,13 +793,13 @@ export class BoardController {
         }));
       } else {
         if (!item.isBlocked) {
-          btns.push(miniBtn(`act-dispatch-opt-${item.id}`, "Dispatch", {
+          roscaeliferBtns.push(miniBtn(`act-dispatch-opt-${item.id}`, "Dispatch", {
             bg: t.solid, fg: t.solid_foreground,
             busy: actions.isBusy(`dispatch:${item.beadId}`),
             onClick: (_e, cx) => actions.dispatchBead(item.beadId, beadArgs(), cx),
           }));
         }
-        btns.push(
+        roscaeliferBtns.push(
           miniBtn(`act-options-${item.id}`, "Options", {
             bg: t.raised, fg: t.foreground, border: t.border,
             onClick: () => onOpenDialog("enqueue", { item }),
@@ -809,11 +815,11 @@ export class BoardController {
     } else if (item.column === "queue") {
       if (item.taskId && item.taskStatus === "active") {
         // An active task whose steps are all pending: queued for a concurrency slot.
-        if (item.beadId) btns.push(miniBtn(`act-options-queue-${item.id}`, "Options", {
+        if (item.beadId) roscaeliferBtns.push(miniBtn(`act-options-queue-${item.id}`, "Options", {
           bg: t.raised, fg: t.foreground, border: t.border,
           onClick: () => onOpenDialog("enqueue", { item }),
         }));
-        btns.push(miniBtn(`act-cancel-queue-${item.id}`, "Cancel", {
+        roscaeliferBtns.push(miniBtn(`act-cancel-queue-${item.id}`, "Cancel", {
           bg: t.raised, fg: t.ansi1 || t.blocked, border: t.border,
           busy: actions.isBusy(`cancel:${item.taskId}`),
           onClick: (_e, cx) => actions.cancelTask(item.taskId, cx, item.projectCtx),
@@ -821,7 +827,7 @@ export class BoardController {
       } else if (item.beadId) {
         // An opted-in bead that has no live task yet: ready to be dispatched.
         if (!item.isBlocked) {
-          btns.push(miniBtn(`act-dispatch-queue-${item.id}`, "Dispatch", {
+          roscaeliferBtns.push(miniBtn(`act-dispatch-queue-${item.id}`, "Dispatch", {
             bg: t.solid, fg: t.solid_foreground,
             busy: actions.isBusy(`dispatch:${item.beadId}`),
             onClick: (_e, cx) => item.formula
@@ -829,12 +835,12 @@ export class BoardController {
               : onOpenDialog("enqueue", { item }),
           }));
         }
-        btns.push(miniBtn(`act-options-queue-${item.id}`, "Options", {
+        roscaeliferBtns.push(miniBtn(`act-options-queue-${item.id}`, "Options", {
           bg: t.raised, fg: t.foreground, border: t.border,
           onClick: () => onOpenDialog("enqueue", { item }),
         }));
         if (item.isOptedIn) {
-          btns.push(miniBtn(`act-dequeue-queue-${item.id}`, "Dequeue", {
+          roscaeliferBtns.push(miniBtn(`act-dequeue-queue-${item.id}`, "Dequeue", {
             bg: t.raised, fg: t.ansi1 || t.blocked, border: t.border,
             busy: actions.isBusy(`dequeue:${item.beadId}`),
             onClick: (_e, cx) => actions.dequeueBead(item.beadId, cx, item.projectCtx),
@@ -843,20 +849,20 @@ export class BoardController {
       }
     } else if (item.column === "ready") {
       if (item.beadId && !item.isOptedIn) {
-        btns.push(miniBtn(`act-q-${item.id}`, "Enqueue", {
+        roscaeliferBtns.push(miniBtn(`act-q-${item.id}`, "Enqueue", {
           bg: t.solid, fg: t.solid_foreground,
           busy: actions.isBusy(`enqueue:${item.beadId}`),
           onClick: () => onOpenDialog("enqueue", { item }),
         }));
       } else if (item.beadId && item.isOptedIn) {
-        btns.push(miniBtn(`act-edit-${item.id}`, "Options", {
+        roscaeliferBtns.push(miniBtn(`act-edit-${item.id}`, "Options", {
           bg: t.raised, fg: t.foreground, border: t.border,
           onClick: () => onOpenDialog("enqueue", { item }),
         }));
       }
       // An active task without a running step is waiting for a concurrency slot: allow cancelling it.
       if (item.taskId && item.taskStatus === "active") {
-        btns.push(miniBtn(`act-cancel-ready-${item.id}`, "Cancel", {
+        roscaeliferBtns.push(miniBtn(`act-cancel-ready-${item.id}`, "Cancel", {
           bg: t.raised, fg: t.ansi1 || t.blocked, border: t.border,
           busy: actions.isBusy(`cancel:${item.taskId}`),
           onClick: (_e, cx) => actions.cancelTask(item.taskId, cx, item.projectCtx),
@@ -864,7 +870,7 @@ export class BoardController {
       }
     } else if (item.column === "running") {
       addSessionButtons();
-      if (item.taskId) btns.push(miniBtn(`act-cancel-${item.id}`, "Cancel", {
+      if (item.taskId) roscaeliferBtns.push(miniBtn(`act-cancel-${item.id}`, "Cancel", {
         bg: t.raised, fg: t.ansi1 || t.blocked, border: t.border,
         busy: actions.isBusy(`cancel:${item.taskId}`),
         onClick: (_e, cx) => actions.cancelTask(item.taskId, cx, item.projectCtx),
@@ -872,7 +878,7 @@ export class BoardController {
     } else if (item.column === "action") {
       addGateButtons();
     } else if (item.column === "review") {
-      if (item.beadId) btns.push(
+      if (item.beadId) roscaeliferBtns.push(
         miniBtn(`act-pass-${item.id}`, "Pass", {
           bg: t.solid, fg: t.solid_foreground,
           busy: actions.isBusy(`approve-review:${item.beadId}`),
@@ -884,18 +890,35 @@ export class BoardController {
         }),
       );
     } else if (item.column === "closed") {
-      if (item.pendingCleanup && item.taskId) btns.push(miniBtn(`act-clean-${item.id}`, "Clean", {
+      if (item.pendingCleanup && item.taskId) roscaeliferBtns.push(miniBtn(`act-clean-${item.id}`, "Clean", {
         bg: t.raised, fg: t.blocked || t.ansi3, border: t.border,
         onClick: () => onOpenDialog("clean-preview", { item, target: { taskId: item.taskId } }),
       }));
-      if (item.beadId) btns.push(miniBtn(`act-reopen-${item.id}`, "Reopen", {
-        bg: t.raised, fg: t.muted, border: t.border,
-        busy: actions.isBusy(`reopen:${item.beadId}`),
-        onClick: (_e, cx) => actions.reopenBead(item.beadId, cx, item.projectCtx),
-      }));
+      if (item.beadId) {
+        const tone = t.ansi3 || t.blocked;
+        beadBtns.push(miniBtn(`act-reopen-${item.id}`, "Reopen", {
+          bg: alpha(tone, "16"), fg: tone, border: alpha(tone, "50"), icon: "reopen",
+          busy: actions.isBusy(`reopen:${item.beadId}`),
+          onClick: (_e, cx) => actions.reopenBead(item.beadId, cx, item.projectCtx),
+        }));
+      }
     }
-    if (!btns.length) return null;
-    return h_flex().pt(2).gap(6).flex_wrap().children(btns);
+    if (!roscaeliferBtns.length && !beadBtns.length) return null;
+    return h_flex()
+      .mt(2)
+      .pt(6)
+      .border_t_1()
+      .border_color(t.border)
+      .items_center()
+      .justify_between()
+      .gap(6)
+      .flex_wrap()
+      .when(roscaeliferBtns.length > 0, (el) =>
+        el.child(h_flex().id(`card-acts-rsc-${item.id}`).gap(5).flex_wrap().children(roscaeliferBtns)),
+      )
+      .when(beadBtns.length > 0, (el) =>
+        el.child(h_flex().id(`card-acts-bead-${item.id}`).gap(5).flex_wrap().children(beadBtns)),
+      );
   }
 
   renderCard(item, { selectedId, onSelectItem, onOpenEpic, actions, onOpenDialog }, t, { interactive = true } = {}) {
@@ -1012,19 +1035,17 @@ export class BoardController {
             return el.child(
               div()
                 .id(`card-epic-${item.id}`)
-                .px(6)
-                .py(2)
-                .rounded(5)
-                .bg(t.accent + "1a")
-                .border_1()
-                .border_color(t.accent + "44")
-                .text_size(10.5)
+                .px(7)
+                .py(1)
+                .rounded_full()
+                .bg(t.accent + "16")
+                .text_size(10)
                 .font_medium()
                 .text_color(t.accent)
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .tooltip(epicTip)
-                .hover((s) => s.bg(t.accent + "2e"))
+                .hover((s) => s.bg(t.accent + "28"))
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click((_e, cx) => {
                   cx.stop_propagation();

@@ -889,6 +889,26 @@ export function createActions({ getCtx, getRunner, onBusyChange, onRefresh } = {
       );
     },
 
+    deferBead(beadId, cx = null, ctxOverride = null) {
+      const ctx = ctxOverride || getCtx?.();
+      return enqueueSerialized(
+        `defer:${beadId}`,
+        `Defer ${beadId}`,
+        async () => runBdExec(["update", beadId, "--status", "deferred"], { ctx }),
+        { successBody: `Deferred ${beadId}`, cx },
+      );
+    },
+
+    undeferBead(beadId, cx = null, ctxOverride = null) {
+      const ctx = ctxOverride || getCtx?.();
+      return enqueueSerialized(
+        `undefer:${beadId}`,
+        `Undefer ${beadId}`,
+        async () => runBdExec(["update", beadId, "--status", "open", "--defer", ""], { ctx }),
+        { successBody: `Restored ${beadId} to open`, cx },
+      );
+    },
+
     peekTerminal(hcAddress) {
       if (!hcAddress) return;
       run("terminal.peek", { terminal: hcAddress });

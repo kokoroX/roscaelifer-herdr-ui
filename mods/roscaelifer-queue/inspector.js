@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Button, TextView, ScrollHandle, Scrollbar } from "gpui-base";
 import { hc, theme, settings, notify } from "herdr";
-import { formatDispatchModel } from "./store.js";
+import { formatDispatchModel, isDeferredItem } from "./store.js";
 
 const I = (name) => `mods/roscaelifer-queue/icons/${name}.svg`;
 const alpha = (c, aa) => (typeof c === "string" && c.length === 7 ? c + aa : c);
@@ -149,18 +149,23 @@ function statusColor(status, t) {
     case "action":
       return t.blocked;
     case "done":
-    case "closed":
     case "review":
       return t.done;
+    case "closed":
+      return t.dim || t.muted;
     case "failed":
     case "error":
     case "cancelled":
       return t.ansi1;
+    case "open":
+      return t.ansi2 || t.working;
     case "idle":
     case "ready":
-    case "open":
     case "pending":
       return t.idle;
+    case "deferred":
+    case "backlog":
+      return t.ansi3 || t.accent;
     default:
       return t.muted;
   }
@@ -168,23 +173,53 @@ function statusColor(status, t) {
 
 function badge(t, label, color, filled = false) {
   return div()
-    .px(6)
-    .py(2)
-    .rounded(5)
-    .border_1()
-    .border_color(filled ? color : alpha(color, "55"))
-    .bg(filled ? color : alpha(color, "1c"))
+    .px(7)
+    .py(1)
+    .rounded_full()
+    .bg(filled ? color : alpha(color, "18"))
     .text_size(10.5)
     .font_medium()
     .text_color(filled ? t.solid_foreground : color)
     .child(label);
 }
 
+function statusBadge(t, label, color) {
+  return h_flex()
+    .items_center()
+    .gap(4)
+    .px(7)
+    .py(1)
+    .rounded_full()
+    .bg(alpha(color, "18"))
+    .child(div().size(5).rounded_full().bg(color))
+    .child(div().text_size(10.5).font_medium().text_color(color).child(label));
+}
+
+function labelTag(t, label) {
+  const isWarn = String(label).startsWith("roscaelifer-");
+  const color = isWarn ? t.blocked : t.muted;
+  const bg = isWarn ? alpha(t.blocked, "18") : alpha(t.dim, "14");
+  return h_flex()
+    .items_center()
+    .gap(1)
+    .px(7)
+    .py(1)
+    .rounded_full()
+    .bg(bg)
+    .text_size(10.5)
+    .text_color(color)
+    .child(div().text_color(isWarn ? alpha(t.blocked, "aa") : alpha(t.dim, "bb")).child("#"))
+    .child(label);
+}
+
 function actionBtn(t, id, label, onClick, opts = {}) {
-  const { primary = false, danger = false, disabled = false, icon = null } = opts;
-  const bg = primary ? t.solid : danger ? alpha(t.ansi1, "20") : t.raised;
-  const fg = primary ? t.solid_foreground : danger ? t.ansi1 : t.foreground;
-  const border = primary ? t.solid : danger ? alpha(t.ansi1, "66") : t.input;
+  const { primary = false, danger = false, disabled = false, icon = null, tone = null } = opts;
+  const accentTone = danger ? t.ansi1 : tone;
+  const bg = primary ? t.solid : accentTone ? alpha(accentTone, "18") : t.surface;
+  const fg = primary ? t.solid_foreground : accentTone || t.foreground;
+  const border = primary ? t.solid : accentTone ? alpha(accentTone, "55") : t.input;
+  const hoverBg = accentTone ? alpha(accentTone, "28") : t.hover;
+  const hoverBorder = accentTone ? alpha(accentTone, "77") : t.input;
   return Button.new(id)
     .h(26)
     .px(9)
@@ -195,16 +230,19 @@ function actionBtn(t, id, label, onClick, opts = {}) {
     .border_1()
     .border_color(border)
     .bg(bg)
+    .shadow_2xs()
     .text_size(11.5)
     .font_medium()
     .text_color(fg)
     .disabled(disabled)
     .when(disabled, (el) => el.opacity(0.45))
-    .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.opacity(0.86)))
+    .when(!disabled, (el) =>
+      el.cursor_pointer().hover((s) => (primary ? s.opacity(0.86) : s.bg(hoverBg).border_color(hoverBorder))),
+    )
     .on_click((e, cx) => {
       if (!disabled) onClick(e, cx);
     })
-    .when(Boolean(icon), (el) => el.child(svg(I(icon)).size(12).text_color(fg)))
+    .when(Boolean(icon), (el) => el.child(svg(I(icon)).size(12).flex_none().text_color(fg)))
     .child(label);
 }
 
@@ -385,10 +423,11 @@ export class InspectorController {
         null
       : null;
 
-    // Quick contextual actions
-    const actionButtons = [];
+    // Quick contextual actions separated into Roscaelifer workflow vs Bead lifecycle
+    const roscaeliferActions = [];
+    const beadActions = [];
     if (isEpic && onOpenEpic) {
-      actionButtons.push(
+      beadActions.push(
         actionBtn(
           t,
           "insp-act-open-deps",
@@ -399,7 +438,7 @@ export class InspectorController {
       );
     }
     if (!isEpic && parentEpic && onOpenEpic) {
-      actionButtons.push(
+      beadActions.push(
         actionBtn(
           t,
           "insp-act-view-epic",
@@ -410,7 +449,7 @@ export class InspectorController {
     }
     if (actions) {
       if (!isEpic && item.beadId && !item.isOptedIn && item.bdStatus !== "closed" && !item.taskId) {
-        actionButtons.push(
+        roscaeliferActions.push(
           actionBtn(t, "insp-act-enqueue", "Enqueue", () => onOpenDialog?.("enqueue", { item }), { disabled: busy, icon: "play" }),
           actionBtn(t, "insp-act-dispatch", "Dispatch Now", (_e, cx) => item.formula
             ? actions.dispatchBead(item.beadId, {
@@ -426,7 +465,7 @@ export class InspectorController {
         );
       }
       if (!isEpic && item.beadId && item.isOptedIn && item.bdStatus !== "closed" && !item.taskId) {
-        actionButtons.push(
+        roscaeliferActions.push(
           actionBtn(t, "insp-act-dispatch-opt", "Dispatch", (_e, cx) => actions.dispatchBead(item.beadId, {
             formula: item.formula || undefined,
             env: item.env,
@@ -441,48 +480,83 @@ export class InspectorController {
         );
       }
       if (item.needsReview && item.beadId) {
-        actionButtons.push(
+        roscaeliferActions.push(
           actionBtn(t, "insp-act-approve-rev", "Approve Review", (_e, cx) => actions.approveReview(item.beadId, cx, routeCtx), { primary: true, disabled: busy, icon: "check" }),
           actionBtn(t, "insp-act-reject-rev", "Reject…", () => onOpenDialog?.("reject", { item }), { danger: true, disabled: busy }),
         );
       }
       if (item.taskId && currentStep && (currentStep.status === "waiting_approval" || currentStep.status === "needs_human")) {
         const sid = currentStep.step_id ?? currentStep.stepId ?? currentStep.id;
-        actionButtons.push(
+        roscaeliferActions.push(
           actionBtn(t, "insp-act-approve-gate", `Approve ${sid}`, (_e, cx) => actions.approveGate(item.taskId, sid, cx, routeCtx), { primary: true, disabled: busy, icon: "check" }),
         );
       }
       if (item.taskId && currentStep && currentStep.status === "failed") {
         const sid = currentStep.step_id ?? currentStep.stepId ?? currentStep.id;
-        actionButtons.push(
+        roscaeliferActions.push(
           actionBtn(t, "insp-act-retry", `Retry ${sid}`, (_e, cx) => actions.retryTask(item.taskId, sid, cx, routeCtx), { primary: true, disabled: busy, icon: "refresh" }),
         );
       } else if (item.beadId && item.hasFailedLabel) {
-        actionButtons.push(
+        roscaeliferActions.push(
           actionBtn(t, "insp-act-requeue", "Requeue", (_e, cx) => actions.requeueBead(item.beadId, item.labels || [], cx, routeCtx), { primary: true, disabled: busy, icon: "refresh" }),
         );
       }
       if (item.taskId && item.taskStatus === "active") {
-        actionButtons.push(
+        roscaeliferActions.push(
           actionBtn(t, "insp-act-cancel", "Cancel Task", (_e, cx) => actions.cancelTask(item.taskId, cx, routeCtx), { danger: true, disabled: busy }),
         );
       }
-      if (item.beadId && item.bdStatus !== "closed" && !item.needsReview) {
-        actionButtons.push(
-          actionBtn(t, "insp-act-close-bead", "Close Bead", (_e, cx) => actions.closeBead(item.beadId, "", cx, routeCtx), { disabled: busy }),
-        );
-      }
-      if (item.beadId && item.bdStatus === "closed") {
-        actionButtons.push(
-          actionBtn(t, "insp-act-reopen-bead", "Reopen Bead", (_e, cx) => actions.reopenBead(item.beadId, cx, routeCtx), { disabled: busy }),
-        );
-      }
       if (item.pendingCleanup && item.taskId) {
-        actionButtons.push(
+        roscaeliferActions.push(
           actionBtn(t, "insp-act-clean", "Clean…", () => onOpenDialog?.("clean-preview", { item, target: { taskId: item.taskId } }), { disabled: busy, icon: "clean" }),
         );
       }
+      const isDeferred = isDeferredItem(item);
+      const hasActiveTask = Boolean(item.taskId && item.taskStatus === "active");
+      if (item.beadId && item.bdStatus !== "closed" && !isDeferred && !item.needsReview && !hasActiveTask) {
+        beadActions.push(
+          actionBtn(t, "insp-act-defer-bead", "Defer", (_e, cx) => actions.deferBead(item.beadId, cx, routeCtx), { disabled: busy, icon: "clock", tone: t.ansi3 || t.blocked }),
+        );
+      }
+      if (item.beadId && isDeferred && item.bdStatus !== "closed" && !item.needsReview) {
+        beadActions.push(
+          actionBtn(t, "insp-act-undefer-bead", "Undefer", (_e, cx) => actions.undeferBead(item.beadId, cx, routeCtx), { disabled: busy, icon: "reopen", tone: t.accent }),
+        );
+      }
+      if (item.beadId && item.bdStatus !== "closed" && !item.needsReview) {
+        beadActions.push(
+          actionBtn(t, "insp-act-close-bead", "Close", (_e, cx) => actions.closeBead(item.beadId, "", cx, routeCtx), { disabled: busy, icon: "check-circle", tone: t.ansi5 || t.done }),
+        );
+      }
+      if (item.beadId && item.bdStatus === "closed") {
+        beadActions.push(
+          actionBtn(t, "insp-act-reopen-bead", "Reopen", (_e, cx) => actions.reopenBead(item.beadId, cx, routeCtx), { disabled: busy, icon: "reopen", tone: t.ansi3 || t.blocked }),
+        );
+      }
     }
+    const renderActionGroup = (id, groupLabel, buttons) =>
+      h_flex()
+        .id(id)
+        .items_start()
+        .gap(8)
+        .child(
+          div()
+            .w(68)
+            .flex_none()
+            .pt(5)
+            .text_size(10.5)
+            .font_medium()
+            .text_color(t.dim)
+            .child(groupLabel),
+        )
+        .child(
+          h_flex()
+            .flex_1()
+            .min_w(0)
+            .gap(6)
+            .flex_wrap()
+            .children(buttons),
+        );
 
     const taskVars = taskDetail?.vars ?? detail?.vars ?? item.task?.vars ?? {};
     const beadMeta = beadDetail?.metadata ?? item.issue?.metadata ?? {};
@@ -580,7 +654,7 @@ export class InspectorController {
                   .when(Boolean(prioLabel), (el) => el.child(badge(t, prioLabel, item.priority <= 1 ? t.ansi1 : t.muted)))
                   .when(isEpic, (el) => el.child(badge(t, "epic", t.accent)))
                   .when(Boolean(item.ephemeral || beadDetail?.ephemeral), (el) => el.child(badge(t, "ephemeral", t.ansi3 || t.accent)))
-                  .child(badge(t, statusText, statusCol))
+                  .child(statusBadge(t, statusText, statusCol))
                   .when(Boolean(item.agentStatus), (el) => el.child(badge(t, `agent:${item.agentStatus}`, statusColor(item.agentStatus, t))))
                   .when(Boolean(item.sessionInfo?.spaceName || item.sessionInfo?.tabName), (el) => el.child(badge(t, [item.sessionInfo.spaceName, item.sessionInfo.tabName].filter(Boolean).join(" · "), t.accent))),
               )
@@ -628,12 +702,28 @@ export class InspectorController {
           .when((item.labels ?? []).length > 0, (el) =>
             el.child(
               h_flex()
-                .gap(4)
+                .gap(5)
                 .flex_wrap()
-                .children((item.labels ?? []).map((lbl) => badge(t, lbl, lbl.startsWith("roscaelifer-") ? t.blocked : t.dim))),
+                .children((item.labels ?? []).map((lbl) => labelTag(t, lbl))),
             ),
           )
-          .when(actionButtons.length > 0, (el) => el.child(h_flex().pt(2).gap(6).flex_wrap().children(actionButtons))),
+          .when(roscaeliferActions.length > 0 || beadActions.length > 0, (el) =>
+            el.child(
+              v_flex()
+                .id("insp-actions")
+                .mt(2)
+                .pt(9)
+                .gap(7)
+                .border_t_1()
+                .border_color(t.border)
+                .when(roscaeliferActions.length > 0, (box) =>
+                  box.child(renderActionGroup("insp-actions-roscaelifer", "Roscaelifer", roscaeliferActions)),
+                )
+                .when(beadActions.length > 0, (box) =>
+                  box.child(renderActionGroup("insp-actions-bead", "Bead", beadActions)),
+                ),
+            ),
+          ),
       )
       // Scrollable Body
       .child(
@@ -838,7 +928,8 @@ export class InspectorController {
                               .children(
                                 epicChildren.map((ch) => {
                                   const chStatus = ch.taskStatus || ch.bdStatus || ch.status || "open";
-                                  const chColor = statusColor(ch.agentStatus || chStatus, t);
+                                  const isClosedChild = ch.bdStatus === "closed" || String(chStatus).toLowerCase() === "closed";
+                                  const chColor = isClosedChild ? (t.dim || t.muted) : statusColor(ch.agentStatus || chStatus, t);
                                   return h_flex()
                                     .id(`insp-epic-child-${ch.id}`)
                                     .px(8)
@@ -849,18 +940,19 @@ export class InspectorController {
                                     .bg(t.surface)
                                     .border_1()
                                     .border_color(t.border)
+                                    .when(isClosedChild, (row) => row.opacity(0.68))
                                     .cursor_pointer()
-                                    .hover((s) => s.bg(t.hover))
+                                    .hover((s) => (isClosedChild ? s.bg(t.hover).opacity(0.95) : s.bg(t.hover)))
                                     .on_click((_e, clickCx) => onSelectItem?.(ch, clickCx))
                                     .when(ch.priority !== null && ch.priority !== undefined, (row) =>
-                                      row.child(badge(t, `P${ch.priority}`, ch.priority <= 1 ? t.ansi1 : t.muted)),
+                                      row.child(badge(t, `P${ch.priority}`, isClosedChild ? (t.dim || t.muted) : (ch.priority <= 1 ? t.ansi1 : t.muted))),
                                     )
                                     .child(
                                       div()
                                         .flex_none()
                                         .font_family(monoFont)
                                         .text_size(11)
-                                        .text_color(t.accent)
+                                        .text_color(isClosedChild ? t.muted : t.accent)
                                         .child(ch.rawId || ch.beadId || ch.id),
                                     )
                                     .child(
@@ -869,7 +961,7 @@ export class InspectorController {
                                         .min_w(0)
                                         .truncate()
                                         .text_size(12)
-                                        .text_color(t.foreground)
+                                        .text_color(isClosedChild ? t.muted : t.foreground)
                                         .child(ch.title || ch.id),
                                     )
                                     .child(badge(t, chStatus, chColor));
