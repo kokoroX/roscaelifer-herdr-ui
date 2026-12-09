@@ -2362,14 +2362,13 @@ export function normalizeSnapshotBase(snapshot) {
     const steps = normalizeStepsStatic(task?.steps);
     const currentStep = pickCurrentStep(steps);
     const sidecars = taskId ? sidecarsByTaskPrefix.get(taskId) || [] : [];
-    const pendingSidecarCount = sidecars.filter((s) => s.pending_cleanup).length;
-    const taskPendingCleanups = Array.isArray(task?.pending_cleanups)
+    const hasAuthoritativePendingCleanups = Array.isArray(task?.pending_cleanups);
+    const taskPendingCleanups = hasAuthoritativePendingCleanups
       ? task.pending_cleanups
       : [];
-    const pendingCleanupCount = Math.max(
-      taskPendingCleanups.length,
-      pendingSidecarCount,
-    );
+    const pendingCleanupCount = hasAuthoritativePendingCleanups
+      ? taskPendingCleanups.length
+      : sidecars.filter((s) => s.pending_cleanup).length;
     const pendingCleanup = pendingCleanupCount > 0;
 
     let lastStepWithAddress = null;
@@ -3320,4 +3319,45 @@ function firstRunner(result) {
   if (!result) return { lock_path: "", lock_held: false, active: false };
   if (result.runner) return result.runner;
   return result.queue?.runner || { lock_path: "", lock_held: false, active: false };
+}
+
+export function countPendingCleanups(items = [], projectFilter = "all") {
+  let total = 0;
+  for (const item of items || []) {
+    if (projectFilter && projectFilter !== "all" && item?.projectId && item.projectId !== projectFilter) {
+      continue;
+    }
+    total += item?.pendingCleanupCount || 0;
+  }
+  return total;
+}
+
+export function normalizeCleanPreview(raw) {
+  if (!raw) return { actions: [], skipped: [], errors: [], empty: true };
+  if (Array.isArray(raw)) {
+    return { actions: raw, skipped: [], errors: [], empty: raw.length === 0 };
+  }
+  const actions = [];
+  if (Array.isArray(raw.actions)) {
+    actions.push(...raw.actions);
+  } else {
+    for (const term of raw.terminals ?? []) {
+      actions.push({ kind: "kill_terminal", ...term });
+    }
+    for (const wt of raw.worktrees ?? []) {
+      actions.push({ kind: "remove_worktree", ...wt });
+    }
+    for (const sc of raw.sidecars ?? []) {
+      actions.push({ kind: "delete_sidecar", ...sc });
+    }
+  }
+  const skipped = Array.isArray(raw.skipped) ? raw.skipped : [];
+  const errors = Array.isArray(raw.errors) ? raw.errors : raw.error ? [raw.error] : [];
+  return {
+    actions,
+    skipped,
+    errors,
+    empty: actions.length === 0 && skipped.length === 0 && errors.length === 0,
+    raw,
+  };
 }

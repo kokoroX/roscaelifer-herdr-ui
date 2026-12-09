@@ -22,6 +22,7 @@ import {
   detectRepoFromPath,
   hasLiveBeadsDir,
   loadGlobalProjectsConfig,
+  normalizeCleanPreview,
   normalizePanelMode,
   PANEL_MODE_MULTI,
   PANEL_MODE_SINGLE,
@@ -66,29 +67,6 @@ const WIP_MODELS = [
 ];
 
 const MCP_PROFILE_PRESETS = ["playwright", "chrome-devtools"];
-
-function normalizeCleanPreview(raw) {
-  if (!raw) return { actions: [], errors: [], empty: true };
-  if (Array.isArray(raw)) {
-    return { actions: raw, errors: [], empty: raw.length === 0 };
-  }
-  const actions = [];
-  if (Array.isArray(raw.actions)) {
-    actions.push(...raw.actions);
-  } else {
-    for (const term of raw.terminals ?? []) {
-      actions.push({ kind: "kill_terminal", ...term });
-    }
-    for (const wt of raw.worktrees ?? []) {
-      actions.push({ kind: "remove_worktree", ...wt });
-    }
-    for (const sc of raw.sidecars ?? []) {
-      actions.push({ kind: "delete_sidecar", ...sc });
-    }
-  }
-  const errors = Array.isArray(raw.errors) ? raw.errors : raw.error ? [raw.error] : [];
-  return { actions, errors, empty: actions.length === 0 && errors.length === 0, raw };
-}
 
 export class DialogController {
   constructor(initialProps, cx) {
@@ -379,6 +357,7 @@ export class DialogController {
             })),
           );
           const actions = [];
+          const skipped = [];
           const errors = [];
           settled.forEach((result, index) => {
             const entry = this.cleanProjects[index];
@@ -387,6 +366,9 @@ export class DialogController {
               for (const action of result.value.preview.actions) {
                 actions.push({ ...action, projectId: entry.id, projectName: name });
               }
+              for (const item of result.value.preview.skipped || []) {
+                skipped.push({ ...item, projectId: entry.id, projectName: name });
+              }
               for (const err of result.value.preview.errors) {
                 errors.push(`${name}: ${err}`);
               }
@@ -394,7 +376,12 @@ export class DialogController {
               errors.push(`${name}: ${result.reason?.message || String(result.reason)}`);
             }
           });
-          this.preview = { actions, errors, empty: actions.length === 0 && errors.length === 0 };
+          this.preview = {
+            actions,
+            skipped,
+            errors,
+            empty: actions.length === 0 && skipped.length === 0 && errors.length === 0,
+          };
         } else {
           const res = await this.actions.cleanPreview(this.cleanTarget());
           this.preview = normalizeCleanPreview(res);
@@ -1346,7 +1333,8 @@ export class DialogController {
     if (this.loadingPreview) {
       return div().py(16).text_size(12.5).text_color(t.muted).child("Scanning pending terminals and worktrees (clean --dry-run)…");
     }
-    const p = this.preview ?? { actions: [], errors: [], empty: true };
+    const p = this.preview ?? { actions: [], skipped: [], errors: [], empty: true };
+    const skippedList = Array.isArray(p.skipped) ? p.skipped : [];
     return v_flex()
       .gap(10)
       .when(p.empty, (el) =>
@@ -1389,6 +1377,42 @@ export class DialogController {
                       .gap(8)
                       .child(div().text_size(11.5).font_semibold().text_color(kind.includes("kill") || kind.includes("remove") ? t.ansi1 : t.blocked).child(kind))
                       .when(Boolean(act.skipped || act.kept || sharedNotes.length > 0), (c) => c.child(div().text_size(11).text_color(t.dim).child("shared / kept"))),
+                  )
+                  .when(Boolean(target), (c) => c.child(div().text_size(12).text_color(t.foreground).child(String(target))))
+                  .when(Boolean(detail), (c) => c.child(div().text_size(11).text_color(t.dim).child(detail)));
+              }),
+            ),
+        ),
+      )
+      .when(skippedList.length > 0, (el) =>
+        el.child(
+          v_flex()
+            .gap(6)
+            .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("Skipped (active / in use)"))
+            .children(
+              skippedList.map((item, idx) => {
+                const target =
+                  [item.task_id && item.step_id ? `${item.task_id}/${item.step_id}` : item.task_id || item.step_id, item.hc_address || item.pane_id || item.marker || item.sidecar_file]
+                    .filter(Boolean)
+                    .join(" · ");
+                const detail = [item.projectName, item.env, item.branch, item.worktree, item.reason]
+                  .filter(Boolean)
+                  .join(" · ");
+                return v_flex()
+                  .id(`dlg-clean-skip-${idx}`)
+                  .p(8)
+                  .gap(3)
+                  .rounded(7)
+                  .bg(t.background)
+                  .border_1()
+                  .border_color(t.border)
+                  .child(
+                    h_flex()
+                      .items_center()
+                      .justify_between()
+                      .gap(8)
+                      .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("skipped · active"))
+                      .child(div().text_size(11).text_color(t.dim).child("kept")),
                   )
                   .when(Boolean(target), (c) => c.child(div().text_size(12).text_color(t.foreground).child(String(target))))
                   .when(Boolean(detail), (c) => c.child(div().text_size(11).text_color(t.dim).child(detail)));
@@ -1795,7 +1819,7 @@ export class DialogController {
       !this.busy &&
       (this.dialogType !== "reject" || Boolean(this.feedbackInput.value().trim())) &&
       ((this.dialogType !== "create" && this.dialogType !== "create-wip") || Boolean(this.titleInput.value().trim())) &&
-      (this.dialogType !== "clean-preview" || (!this.loadingPreview && Boolean(this.preview && !this.preview.empty)));
+      (this.dialogType !== "clean-preview" || (!this.loadingPreview && Boolean((this.preview?.actions?.length || 0) > 0)));
 
     return v_flex()
       .id(`roscaelifer-dialog-${this.dialogType}`)

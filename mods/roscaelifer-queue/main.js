@@ -48,6 +48,7 @@ import {
   PANEL_MODE_MULTI,
   safeStorageGet,
   safeStorageSet,
+  countPendingCleanups,
 } from "./store.js";
 import { createActions } from "./actions.js";
 import { BoardController } from "./board.js";
@@ -1488,9 +1489,9 @@ export default class RoscaeliferQueue extends View {
       : this.ctx
         ? repoLabel(this.ctx)
         : "No project";
-    const pendingCleanups = (queue?.items || []).reduce(
-      (sum, item) => sum + (item.pendingCleanupCount || 0),
-      0,
+    const pendingCleanups = countPendingCleanups(
+      queue?.items,
+      multi ? this.projectFilter : "all",
     );
 
     return h_flex()
